@@ -4,7 +4,6 @@
 //! NibblePath library simplify operations with nibbles in a compact format for modified sparse
 //! Merkle tree by providing powerful iterators advancing by either bit or nibble.
 
-use alloc::vec;
 use core::{fmt, iter::FromIterator};
 
 use alloc::vec::Vec;
@@ -51,7 +50,12 @@ impl fmt::Debug for NibblePath {
 /// Convert a vector of bytes into `NibblePath` using the lower 4 bits of each byte as nibble.
 impl FromIterator<Nibble> for NibblePath {
     fn from_iter<I: IntoIterator<Item = Nibble>>(iter: I) -> Self {
-        let mut nibble_path = NibblePath::new(vec![]);
+        let iter = iter.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut nibble_path = NibblePath {
+            num_nibbles: 0,
+            bytes: Vec::with_capacity((lower + 1) / 2),
+        };
         for nibble in iter {
             nibble_path.push(nibble);
         }
@@ -120,6 +124,7 @@ impl NibblePath {
     }
 
     /// Adds a nibble to the end of the nibble path.
+    #[inline]
     pub(crate) fn push(&mut self, nibble: Nibble) {
         assert!(ROOT_NIBBLE_HEIGHT > self.num_nibbles);
         if self.num_nibbles % 2 == 0 {
@@ -131,6 +136,7 @@ impl NibblePath {
     }
 
     /// Pops a nibble from the end of the nibble path.
+    #[inline]
     pub(crate) fn pop(&mut self) -> Option<Nibble> {
         let poped_nibble = if self.num_nibbles % 2 == 0 {
             self.bytes.last_mut().map(|last_byte| {
@@ -148,6 +154,7 @@ impl NibblePath {
     }
 
     /// Returns the last nibble.
+    #[inline]
     pub fn last(&self) -> Option<Nibble> {
         let last_byte_option = self.bytes.last();
         if self.num_nibbles % 2 == 0 {
@@ -159,17 +166,20 @@ impl NibblePath {
     }
 
     /// Get the i-th bit.
+    #[inline]
     pub(crate) fn get_bit(&self, i: usize) -> bool {
         assert!(i < self.num_nibbles * 4);
-        let pos = i / 8;
-        let bit = 7 - i % 8;
+        let pos = i >> 3;
+        let bit = 7 - (i & 7);
         ((self.bytes[pos] >> bit) & 1) != 0
     }
 
     /// Get the i-th nibble.
+    #[inline]
     pub fn get_nibble(&self, i: usize) -> Nibble {
         assert!(i < self.num_nibbles);
-        Nibble::from((self.bytes[i / 2] >> (if i % 2 == 1 { 0 } else { 4 })) & 0xf)
+        let shift = ((i & 1) ^ 1) << 2;
+        Nibble::from((self.bytes[i >> 1] >> shift) & 0xf)
     }
 
     /// Get a bit iterator iterates over the whole nibble path.
@@ -228,17 +238,36 @@ impl<'a> Peekable for BitIterator<'a> {
 /// BitIterator spits out a boolean each time. True/false denotes 1/0.
 impl<'a> Iterator for BitIterator<'a> {
     type Item = bool;
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         self.pos.next().map(|i| self.nibble_path.get_bit(i))
+    }
+
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.pos.nth(n).map(|i| self.nibble_path.get_bit(i))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.pos.size_hint()
     }
 }
 
 /// Support iterating bits in reversed order.
 impl<'a> DoubleEndedIterator for BitIterator<'a> {
+    #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
         self.pos.next_back().map(|i| self.nibble_path.get_bit(i))
     }
+
+    #[inline]
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        self.pos.nth_back(n).map(|i| self.nibble_path.get_bit(i))
+    }
 }
+
+impl<'a> ExactSizeIterator for BitIterator<'a> {}
 
 /// NibbleIterator iterates a nibble path by nibble.
 #[derive(Debug, Clone)]
@@ -262,10 +291,18 @@ pub struct NibbleIterator<'a> {
 /// NibbleIterator spits out a byte each time. Each byte must be in range [0, 16).
 impl<'a> Iterator for NibbleIterator<'a> {
     type Item = Nibble;
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         self.pos.next().map(|i| self.nibble_path.get_nibble(i))
     }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.pos.size_hint()
+    }
 }
+
+impl<'a> ExactSizeIterator for NibbleIterator<'a> {}
 
 impl<'a> Peekable for NibbleIterator<'a> {
     /// Returns the `next()` value without advancing the iterator.
@@ -336,6 +373,7 @@ impl<'a> NibbleIterator<'a> {
 
 /// Advance both iterators if their next nibbles are the same until either reaches the end or
 /// the find a mismatch. Return the number of matched nibbles.
+#[inline]
 pub fn skip_common_prefix<I1, I2>(x: &mut I1, y: &mut I2) -> usize
 where
     I1: Iterator + Peekable,

@@ -68,11 +68,20 @@ impl<'a> NibbleRangeIterator<'a> {
 impl<'a> core::iter::Iterator for NibbleRangeIterator<'a> {
     type Item = (usize, usize);
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let left = self.pos;
-        if self.pos < self.sorted_kvs.len() {
+        let len = self.sorted_kvs.len();
+        if left < len {
             let cur_nibble: u8 = self.sorted_kvs[left].0 .0.nibble(self.nibble_idx);
-            let (mut i, mut j) = (left, self.sorted_kvs.len() - 1);
+            let next_idx = left + 1;
+            if next_idx == len
+                || self.sorted_kvs[next_idx].0 .0.nibble(self.nibble_idx) != cur_nibble
+            {
+                self.pos = next_idx;
+                return Some((left, left));
+            }
+            let (mut i, mut j) = (next_idx, len - 1);
             // Find the last index of the cur_nibble.
             while i < j {
                 let mid = j - (j - i) / 2;
