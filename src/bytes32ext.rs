@@ -22,29 +22,36 @@ pub trait Bytes32Ext: Index<usize> + Sized {
 }
 
 impl Bytes32Ext for [u8; 32] {
+    #[inline]
     fn get_nibble(&self, index: usize) -> crate::types::nibble::Nibble {
-        crate::types::nibble::Nibble::from(if index % 2 == 0 {
-            self[index / 2] >> 4
-        } else {
-            self[index / 2] & 0x0F
-        })
+        let shift = ((index & 1) ^ 1) << 2;
+        crate::types::nibble::Nibble::from((self[index >> 1] >> shift) & 0x0F)
     }
 
+    #[inline]
     fn common_prefix_bits_len(&self, other: &[u8; 32]) -> usize {
-        self.iter_bits()
-            .zip(other.iter_bits())
-            .take_while(|(x, y)| x == y)
-            .count()
+        let mut matched = 0usize;
+        for (a, b) in self.chunks_exact(8).zip(other.chunks_exact(8)) {
+            let wa = u64::from_be_bytes([a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]]);
+            let wb = u64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+            let diff = wa ^ wb;
+            if diff != 0 {
+                return matched + diff.leading_zeros() as usize;
+            }
+            matched += 64;
+        }
+        matched
     }
 
     fn iter_bits(&self) -> HashValueBitIterator<'_> {
         HashValueBitIterator::new(self)
     }
 
+    #[inline]
     fn nibble(&self, index: usize) -> u8 {
         assume!(index < 32 * 2); // assumed precondition
-        let pos = index / 2;
-        let shift = if index % 2 == 0 { 4 } else { 0 };
+        let pos = index >> 1;
+        let shift = ((index & 1) ^ 1) << 2;
         (self[pos] >> shift) & 0x0f
     }
 
@@ -83,12 +90,13 @@ impl<'a> HashValueBitIterator<'a> {
     }
 
     /// Returns the `index`-th bit in the bytes.
+    #[inline]
     fn get_bit(&self, index: usize) -> bool {
         assume!(index < self.pos.end); // assumed precondition
         assume!(self.hash_bytes.len() == 32); // invariant
         assume!(self.pos.end == self.hash_bytes.len() * 8); // invariant
-        let pos = index / 8;
-        let bit = 7 - index % 8;
+        let pos = index >> 3;
+        let bit = 7 - (index & 7);
         (self.hash_bytes[pos] >> bit) & 1 != 0
     }
 }
@@ -96,18 +104,31 @@ impl<'a> HashValueBitIterator<'a> {
 impl<'a> core::iter::Iterator for HashValueBitIterator<'a> {
     type Item = bool;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         self.pos.next().map(|x| self.get_bit(x))
     }
 
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.pos.nth(n).map(|x| self.get_bit(x))
+    }
+
+    #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.pos.size_hint()
     }
 }
 
 impl<'a> core::iter::DoubleEndedIterator for HashValueBitIterator<'a> {
+    #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
         self.pos.next_back().map(|x| self.get_bit(x))
+    }
+
+    #[inline]
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        self.pos.nth_back(n).map(|x| self.get_bit(x))
     }
 }
 

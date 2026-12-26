@@ -6,9 +6,8 @@ use core::marker::PhantomData;
 
 use super::{SparseMerkleInternalNode, SparseMerkleLeafNode, SparseMerkleNode};
 use crate::{
-    storage::Node,
-    types::nibble::nibble_path::{skip_common_prefix, NibblePath},
-    Bytes32Ext, KeyHash, RootHash, SimpleHasher, ValueHash, SPARSE_MERKLE_PLACEHOLDER_HASH,
+    storage::Node, Bytes32Ext, KeyHash, RootHash, SimpleHasher, ValueHash,
+    SPARSE_MERKLE_PLACEHOLDER_HASH,
 };
 use alloc::vec::Vec;
 use anyhow::{bail, ensure, format_err, Result};
@@ -228,15 +227,12 @@ impl<H: SimpleHasher> SparseMerkleProof<H> {
         new_element_key: KeyHash,
         new_element_value: V,
     ) -> SparseMerkleProof<H> {
-        let new_key_path = NibblePath::new(new_element_key.0.to_vec());
-        let old_key_path = NibblePath::new(leaf_node.key_hash.0.to_vec());
-
-        // The verify_nonexistence check from before ensure that the common prefix nibbles_len is greater than the
-        // siblings len
-        let mut new_key_nibbles = new_key_path.nibbles();
-        let mut old_key_nibbles = old_key_path.nibbles();
-
-        let common_prefix_len = skip_common_prefix(&mut new_key_nibbles, &mut old_key_nibbles);
+        // The verify_nonexistence check from before ensures that the common prefix bits length is
+        // at least the siblings length, and `new_element_key != leaf_node.key_hash`.
+        let common_prefix_bits = new_element_key
+            .0
+            .common_prefix_bits_len(&leaf_node.key_hash.0);
+        let common_prefix_len = common_prefix_bits / 4;
 
         let num_siblings = self.siblings().len();
 
@@ -244,21 +240,8 @@ impl<H: SimpleHasher> SparseMerkleProof<H> {
         let default_leaves_to_add_to_the_path =
             ((4 * (common_prefix_len + 1) - num_siblings) / 4) * 4;
 
-        // This variable contains the number of default siblings that are inserted within the last nibble subtree to distinguish
-        // between the former and the new key. Since we are splitting the former key, we are creating a new level of the jmt
-        // that only contains the new and the former key. When converted into a binary tree, we need to add default leaves to
-        // reach the binary tree level that can distinguish the two keys. This amounts adding as many default leaves as there
-        // are bits in common in the last nibble of both keys.
-        let mut default_siblings_leaf_nibble = 0;
-
-        // We can safely unwrap these values as the check have been already performed in verify_nonexistence
-        let mut new_key_bits = new_key_nibbles.bits();
-        let mut old_key_bits = old_key_nibbles.bits();
-
-        // Hence, we have to add the number of bits in common in both keys.
-        while new_key_bits.next() == old_key_bits.next() {
-            default_siblings_leaf_nibble += 1;
-        }
+        // Number of common bits in the first diverging nibble.
+        let default_siblings_leaf_nibble = common_prefix_bits % 4;
 
         // The number of default leaves we need to add to the previous root. When splitting a leaf node, we create a new internal node
         // in place of the former leaf that has two leaf children. Hence we need to add some default siblings because the leaf node may
